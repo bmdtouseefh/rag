@@ -1,14 +1,12 @@
 import requests
-import io
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from pydantic import BaseModel
 import chromadb
 from chromadb.config import Settings
-from pypdf import PdfReader
 
 # --- CONFIGURATION ---
 OLLAMA_BASE_URL = "http://localhost:11434"
-LLM_MODEL = "llama3"
+LLM_MODEL = "qwen3:1.7b"
 EMBED_MODEL = "nomic-embed-text"
 
 app = FastAPI()
@@ -38,25 +36,28 @@ def call_ollama(prompt: str):
     )
     return response.json()["response"]
 
-def extract_text_from_pdf(file_bytes):
-    pdf = PdfReader(io.BytesIO(file_bytes))
-    return " ".join([page.extract_text() for page in pdf.pages if page.extract_text()])
-
 # --- ENDPOINTS ---
 @app.post("/upload")
 async def upload_file(file: UploadFile = File(...)):
+    # 1. Validate File Type
+    if not file.filename.endswith(".txt"):
+        raise HTTPException(status_code=400, detail="Only .txt files are supported.")
+
     content = await file.read()
     
-    # 1. Extract Text
-    if file.filename.endswith(".pdf"):
-        text = extract_text_from_pdf(content)
-    else:
+    # 2. Decode bytes to string
+    try:
         text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=400, detail="File encoding not supported. Please use UTF-8.")
 
-    # 2. Basic Chunking (Simple split by paragraphs)
+    # 3. Basic Chunking (Simple split by double newlines)
     chunks = [c.strip() for c in text.split("\n\n") if len(c.strip()) > 50]
     
-    # 3. Embed and Store
+    if not chunks:
+        raise HTTPException(status_code=400, detail="File is empty or chunks are too small.")
+
+    # 4. Embed and Store
     for i, chunk in enumerate(chunks):
         embedding = get_embedding(chunk)
         collection.add(
